@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.scratch/
+.mdimg_backup/
+.mdimg_quarantine/
+.mdimg.lock
+.DS_Store
+Thumbs.db
