@@ -73,7 +73,7 @@ All three maintenance commands preview by default. **Only `--apply` writes chang
 
 - Scans `.md`, `.markdown` and `.mdown` in UTF-8 (optional BOM) or BOM-marked UTF-16. Edits replace destination spans only, preserving line endings, titles, query strings, fragments and wiki options. A decoding error stops the operation.
 - Markdown and HTML paths are relative to the note. A leading slash starts at the vault root. Wiki paths may use a unique suffix or basename. Explicit `./` and `../` are note-relative. Matching follows host case rules on Windows and Linux. Paths escaping the root are flagged and never repaired. URLs and data URIs are skipped. Ordinary links to image files and image definitions also protect assets.
-- Ignores backtick and tilde fences, inline code spans and HTML comments. This is a targeted scanner. Plugin-generated embeds, canvas files, CSS, YAML fields, `srcset`, indented code, deeply nested Markdown and custom Typora root settings can produce omissions or false positives. An orphan is only unreferenced **within the scanned scope**.
+- Ignores backtick and tilde fences, inline code spans and HTML comments. Also protects image references inside Obsidian `.canvas` JSON file nodes and common YAML frontmatter fields (`cover`, `image`, `images`, `banner`, `thumbnail`, `social_image`, `og_image`, `featured_image`, `hero`, `header_image`, `attachments`) — those assets are shielded from `quarantine` and skipped during `compress`, and malformed `.canvas` files block `quarantine` conservatively. CSS, plugin-generated embeds, `srcset`, indented code and custom Typora root settings remain out of scope. An orphan is only unreferenced **within the scanned scope**.
 - Skips symlinks, junctions, `.git`, `node_modules`, `.obsidian`, `.trash`, `.mdimg_quarantine` and `.mdimg_backup`. Repeat `--ignore` on each command. Globs use case-sensitive Python `fnmatch` against basenames and vault-relative paths with forward slashes. Ignored notes cannot protect images or receive rewritten links.
 - Exit codes are 0 for a completed audit or operation (including findings and skips), 1 for operational errors and 2 for invalid command syntax. Reports include private paths. Review them before sharing.
 
@@ -114,7 +114,7 @@ mdimg-janitor compress $vault --min-kb 150 --to webp --quality 82 --resize 1600
 
 **扫描范围决定孤图判断。** 支持 UTF-8（可带 BOM）和带 BOM 的 UTF-16，保留换行、标题、锚点、URL 编码风格和 Wiki 尺寸参数。Markdown、HTML 默认相对笔记，前导斜杠表示库根，Wiki 支持唯一文件名或路径后缀。越界链接不修复。围栏代码、行内代码、HTML 注释和远程图片不计入本地引用。
 
-默认跳过符号链接、目录联接、`.git`、`node_modules`、`.obsidian`、`.trash` 和两个归档目录。忽略规则匹配区分大小写的文件名或以正斜杠分隔的相对路径。被忽略笔记、插件动态引用、Canvas、CSS、YAML、自定义图片根目录以及复杂嵌套语法中的引用可能漏检。隔离前请检查列表。
+默认跳过符号链接、目录联接、`.git`、`node_modules`、`.obsidian`、`.trash` 和两个归档目录。忽略规则匹配区分大小写的文件名或以正斜杠分隔的相对路径。v0.3.0 起同时扫描 Obsidian `.canvas` JSON 的文件节点与常见 YAML frontmatter 图片字段（`cover`/`image`/`images`/`banner`/`thumbnail` 等）：匹配的图片会被保护不被隔离、压缩时也跳过不改写，若存在无法解析的 `.canvas` 会保守阻止隔离。插件动态引用、CSS、自定义图片根目录及复杂嵌套语法仍可能漏检，隔离前请检查列表。
 
 压缩质量范围为 0–100，预演也会实际编码以计算收益。Pillow 优先，只缩小图片。备用的 `cwebp` 按指定宽度等比缩放，可能放大。重新编码有损，可能影响元数据、方向、颜色或动画。归档和临时文件需要额外空间。
 

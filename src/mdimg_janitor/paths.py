@@ -8,6 +8,7 @@ from pathlib import Path
 
 IMAGES = frozenset(".png .jpg .jpeg .webp .gif .bmp .svg .avif .ico .tif .tiff .heic .heif .apng .jxl".split())
 NOTES = {".md", ".markdown", ".mdown"}
+CANVAS = {".canvas"}
 HIDDEN = {".git", "node_modules", ".obsidian", ".trash", ".mdimg_quarantine", ".mdimg_backup", ".mdimg.lock"}
 LIMIT = 1024 * 1024
 
@@ -95,7 +96,7 @@ def walk(root: Path, exclusions: Exclusions):
         dirs[:] = sorted(d for d in dirs if allowed(parent / d))
         for name in sorted(files):
             path = parent / name
-            if path.suffix.lower() in IMAGES | NOTES and allowed(path):
+            if path.suffix.lower() in IMAGES | NOTES | CANVAS and allowed(path):
                 if not stat.S_ISREG(path.stat().st_mode):
                     raise ValueError(f"Non-regular file {path}")
                 yield path.relative_to(root).as_posix()

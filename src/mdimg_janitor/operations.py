@@ -87,6 +87,9 @@ def rewrite(audit: Audit, fixes: dict[Link, str], conversions: dict[str, str]):
 
 
 def quarantine(audit, apply):
+    if audit.unparsed_canvases:
+        names = ", ".join(audit.unparsed_canvases)
+        raise ValueError(f"Refusing to quarantine while canvas file(s) cannot be parsed: {names}")
     paths = audit.orphans
     for path in paths:
         print(f"Quarantine  {path}")
@@ -118,7 +121,7 @@ def compress(audit, apply, quality, width):
 
 
 def convert(audit, encode, quality, width, spool):
-    protected = {path for link in audit.broken for path in link.targets}
+    protected = {path for link in audit.broken for path in link.targets} | audit.protected_readonly
     conversions, create = {}, {}
     outputs = defaultdict(list)
     for rel, asset in audit.assets.items():
