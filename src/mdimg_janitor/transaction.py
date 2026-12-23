@@ -158,8 +158,11 @@ def validate(root, manifest, doc):
     action = doc.get("action")
     if not isinstance(action, str) or STORES.get(action) != manifest.parent.parent.name:
         raise ValueError("Wrong manifest location")
-    if doc.get("state") not in ("applied", "prepared"):
-        raise ValueError("Manifest already rolled back or invalid")
+    state = doc.get("state")
+    if state == "rolled_back":
+        raise ValueError("This manifest was already rolled back — nothing else to undo.")
+    if state not in ("applied", "prepared"):
+        raise ValueError(f"Invalid manifest state {state!r}; expected 'applied' or 'prepared'.")
     changes = doc.get("changes")
     if not isinstance(changes, list) or not changes:
         raise ValueError("Empty or malformed manifest")
@@ -217,12 +220,29 @@ def recover(root, manifest, doc):
 def rollback(manifest: Path):
     manifest = Path(os.path.abspath(manifest))
     if manifest.name != "manifest.json" or len(manifest.parents) < 3:
-        raise ValueError("Expected a run's manifest.json")
+        raise ValueError(
+            "Expected a run's manifest.json path, e.g. "
+            'vault/.mdimg_quarantine/<run>/manifest.json'
+        )
+    if not manifest.is_file():
+        raise FileNotFoundError(
+            f"Manifest file not found: {manifest}\n"
+            "Use the exact manifest.json path printed by an --apply command."
+        )
     root = manifest.parents[2].resolve(strict=True)
     store, stamp = manifest.parent.parent.name, manifest.parent.name
     if store not in STORES.values() or not re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{10}", stamp):
-        raise ValueError("Expected a Janitor run directory")
+        raise ValueError(
+            "Expected a Janitor run directory under .mdimg_backup/<run>/ "
+            "or .mdimg_quarantine/<run>/"
+        )
     manifest = checked(root, f"{store}/{stamp}/manifest.json", internal=True)
     with lock(root):
-        doc = json.loads(manifest.read_text(encoding="utf-8"))
+        try:
+            doc = json.loads(manifest.read_text(encoding="utf-8"))
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                f"Manifest is corrupted or unreadable ({manifest}): {exc}\n"
+                "No files were restored; keep your backups intact."
+            ) from exc
         recover(root, manifest, doc)

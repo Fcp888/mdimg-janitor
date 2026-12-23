@@ -17,6 +17,8 @@ from .paths import CANVAS, IMAGES, LIMIT, NOTES, Exclusions, digest, sha, walk
 from .syntax import tokens
 
 REMOTE_IMAGE = re.compile(r"\.(?:" + "|".join(ext[1:] for ext in sorted(IMAGES)) + r")(?:[?#]|$)", re.I)
+REMOTE_SCHEME = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.I)
+WINDOWS_DRIVE = re.compile(r"^[a-z]:[\\/]", re.I)
 FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 IMAGE_KEYS = frozenset({
     "cover", "image", "images", "banner", "thumbnail",
@@ -77,9 +79,17 @@ class Asset:
     hash: str
 
 
-def key(path):
+def fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def key(path: str) -> str:
     norm = unicodedata.normalize("NFC", path)
     return norm.casefold() if os.name == "nt" or sys.platform == "darwin" else norm
+
+
+def is_remote_ref(raw: str) -> bool:
+    return bool(REMOTE_SCHEME.match(raw) and not WINDOWS_DRIVE.match(raw))
 
 
 class Index:
@@ -91,8 +101,8 @@ class Index:
         for rel in sorted(names):
             self.exact[key(rel)].append(rel)
             file = PurePosixPath(rel)
-            self.by_name[unicodedata.normalize("NFC", file.name).casefold()].append(rel)
-            self.by_stem[unicodedata.normalize("NFC", file.stem).casefold()].append(rel)
+            self.by_name[fold(file.name)].append(rel)
+            self.by_stem[fold(file.stem)].append(rel)
 
     def resolve(self, note, path, wiki):
         absolute = path.startswith("/")
@@ -104,7 +114,7 @@ class Index:
         if self.exclusions.matches(rel):
             return "ignored", ()
         name = PurePosixPath(rel)
-        matches = self.by_name.get(unicodedata.normalize("NFC", name.name).casefold(), [])
+        matches = self.by_name.get(fold(name.name), [])
         found = self.exact.get(key(rel), [])
         if short and ("/" not in rel or not found):
             found = [p for p in matches if key("/" + p).endswith(key("/" + rel))]
@@ -112,7 +122,7 @@ class Index:
             return "ok", tuple(found)
         if found:
             return "ambiguous", tuple(found)
-        candidates = matches or self.by_stem.get(unicodedata.normalize("NFC", name.stem).casefold(), [])
+        candidates = matches or self.by_stem.get(fold(name.stem), [])
         if len(candidates) > 1:
             return "ambiguous", tuple(candidates)
         return ("repairable" if candidates else "missing"), tuple(candidates)
@@ -127,8 +137,7 @@ def links(note: str, text: str, index: Index):
         start += len(raw) - len(raw.lstrip())
         raw = raw.strip()
         wiki = kind.startswith("wiki")
-        remote = re.match(r"^(?:[a-z][a-z0-9+.-]*:|//)", raw, re.I)
-        if remote and not re.match(r"^[a-z]:[\\/]", raw, re.I):
+        if is_remote_ref(raw):
             if (kind not in ("link", "wiki-link", "definition") or REMOTE_IMAGE.search(raw)
                     or raw.lower().startswith("data:image/")):
                 yield Link(note, line, kind, start, end, raw[:160], "", "remote")
@@ -155,12 +164,7 @@ def _strip_quotes(raw: str) -> str:
     return s
 
 
-def frontmatter_links(note: str, text: str, index: Index) -> list[Link]:
-    match = FRONTMATTER_RE.match(text)
-    if not match:
-        return []
-    body = match.group(1)
-    found: list[Link] = []
+def _frontmatter_values(body: str):
     current_key: str | None = None
     for offset, line_text in enumerate(body.splitlines(), start=2):
         stripped = line_text.strip()
@@ -183,22 +187,31 @@ def frontmatter_links(note: str, text: str, index: Index) -> list[Link]:
             else:
                 current_key = None
         for val in values:
-            item = _strip_quotes(re.split(r"\s+#", val, maxsplit=1)[0])
-            wiki = False
-            wiki_match = WIKI_EXTRACT.search(item)
-            if wiki_match:
-                item = wiki_match.group(1).strip()
-                wiki = True
-            if not item or (re.match(r"^(?:[a-z][a-z0-9+.-]*:|//)", item, re.I) and not re.match(r"^[a-z]:[\\/]", item, re.I)):
-                continue
-            item_clean = re.split(r"[?#]", item, maxsplit=1)[0]
-            path = unquote(item_clean).replace("\\", "/")
-            if PurePosixPath(path).suffix.lower() not in IMAGES:
-                continue
-            status, targets = index.resolve(note, path, wiki=wiki)
-            if status == "ignored":
-                continue
-            found.append(Link(note, offset, "frontmatter", 0, 0, item_clean, path, status, targets))
+            yield offset, val
+
+
+def frontmatter_links(note: str, text: str, index: Index) -> list[Link]:
+    match = FRONTMATTER_RE.match(text)
+    if not match:
+        return []
+    found: list[Link] = []
+    for offset, val in _frontmatter_values(match.group(1)):
+        item = _strip_quotes(re.split(r"\s+#", val, maxsplit=1)[0])
+        wiki = False
+        wiki_match = WIKI_EXTRACT.search(item)
+        if wiki_match:
+            item = wiki_match.group(1).strip()
+            wiki = True
+        if not item or is_remote_ref(item):
+            continue
+        item_clean = re.split(r"[?#]", item, maxsplit=1)[0]
+        path = unquote(item_clean).replace("\\", "/")
+        if PurePosixPath(path).suffix.lower() not in IMAGES:
+            continue
+        status, targets = index.resolve(note, path, wiki=wiki)
+        if status == "ignored":
+            continue
+        found.append(Link(note, offset, "frontmatter", 0, 0, item_clean, path, status, targets))
     return found
 
 
@@ -294,7 +307,10 @@ class Audit:
 def scan(root: Path, ignore=(), *, min_bytes: int | None = None) -> Audit:
     root = Path(root).resolve(strict=True)
     if not root.is_dir():
-        raise ValueError(f"Expected a vault directory, got {root}")
+        raise ValueError(
+            f"Expected a vault folder, got a file: {root}\n"
+            "Pass the root folder of your Markdown vault instead."
+        )
     audit = Audit(root, Exclusions(ignore), min_bytes=min_bytes)
     for rel in walk(root, audit.exclusions):
         path = root / rel

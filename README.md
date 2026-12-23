@@ -31,6 +31,7 @@ Use `python -m mdimg_janitor` if the console script directory is outside your PA
 Replace `./vault` with the **whole vault**, including all notes that share images. Close editors and pause sync before applying changes. Start with a backup.
 
 ```sh
+mdimg-janitor --version
 mdimg-janitor scan ./vault
 mdimg-janitor scan ./vault --min-kb 150 --json --report audit.html
 mdimg-janitor scan ./vault --ignore "exports/**" --ignore "*.generated.md"
@@ -62,7 +63,7 @@ By default, `scan` flags images **over 1 MiB** and `compress` uses the same cuto
 | `compress` | Tries every PNG/JPEG that meets the size threshold, including orphans. Keeps only strictly smaller WebPs. Skips collisions and unresolved candidates. Rechecks link resolution before committing the batch. |
 | `rollback` | Immediately restores one run. Use the original manifest in place. Undo overlapping runs newest first. |
 
-All four maintenance commands preview by default. **Only `--apply` writes changes.** A preview of compression actually encodes images to measure savings. Quality ranges from 0 to 100. Pillow with WebP support is preferred. A trusted `cwebp` on an absolute PATH entry is the fallback. `--resize` takes a pixel width and preserves aspect ratio. Pillow only downsizes, while `cwebp` can upscale to the requested width. Re-encoding is lossy and may discard metadata. Review orientation, color and animation before removing any backups. Savings exclude archives and temporary space.
+All four maintenance commands preview by default and print a copy-paste `--apply` command when changes are found. **Only `--apply` writes changes**, and every applied run prints the exact `rollback` command. Plain-text `scan` also ends with suggested next commands while `--json` stays pure JSON. A preview of compression actually encodes images to measure savings. Quality ranges from 0 to 100. Pillow with WebP support is preferred. A trusted `cwebp` on an absolute PATH entry is the fallback. `--resize` takes a pixel width and preserves aspect ratio. Pillow only downsizes, while `cwebp` can upscale to the requested width. Re-encoding is lossy and may discard metadata. Review orientation, color and animation before removing any backups. Savings exclude archives and temporary space.
 
 ### Exact duplicates (v0.4.0)
 
@@ -119,7 +120,7 @@ mdimg-janitor quarantine $vault
 mdimg-janitor compress $vault --min-kb 150 --to webp --quality 82 --resize 1600
 ```
 
-后四条命令默认预演，确认结果后在对应命令末尾加 `--apply`。建议先修复，再重新扫描，最后去重、隔离或压缩。每次操作都要重复传入相同的 `--ignore` 参数。HTML 报告可离线打开，只能写入新文件。报告包含本地路径，分享前请检查。
+后四条命令默认预演，有待处理项时会直接给出带 `--apply` 的复制即用命令；确认结果后再执行。纯文本 `scan` 会在末尾提示只读未改动及建议的下一步命令（`--json` 保持纯净 JSON），已写入的批次会直接打印回滚命令。建议先修复，再重新扫描，最后去重、隔离或压缩。每次操作都要重复传入相同的 `--ignore` 参数。HTML 报告可离线打开，只能写入新文件。报告包含本地路径，分享前请检查。
 
 `scan` 默认把大于 1 MiB 的图片列为大图，`compress` 默认使用相同门槛。两个命令都可加 `--min-kb 150` 或 `--min-bytes 153600`，选中 **150 KiB 及以上**的图片。两个参数只能选一个，值为非负整数。较小的图片仍参与其他扫描统计。
 

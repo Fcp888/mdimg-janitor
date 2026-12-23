@@ -18,6 +18,7 @@ ATTRIBUTE = re.compile(
     r"""([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"""
 )
 TITLE = re.compile(r"""[ \t\r\n]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()\r\n]*\))\s*\)""")
+CLOSE_PAREN = re.compile(r"\s*\)")
 ESCAPABLE = r"""()[]<>\"' """
 
 
@@ -53,7 +54,7 @@ def destination(text: str, start: int, definition: bool):
             return None
         if definition:
             return i + 1, end, end + 1
-        tail = TITLE.match(text, end + 1) or re.compile(r"\s*\)").match(text, end + 1)
+        tail = TITLE.match(text, end + 1) or CLOSE_PAREN.match(text, end + 1)
         return (i + 1, end, tail.end()) if tail else None
 
     begin = i
@@ -78,7 +79,7 @@ def destination(text: str, start: int, definition: bool):
             if title:
                 return begin, i, title.end()
             if ch in "\r\n":
-                tail = re.compile(r"\s*\)").match(text, i)
+                tail = CLOSE_PAREN.match(text, i)
                 return (begin, i, tail.end()) if tail else None
         i += 1
     return (begin, i, i) if definition else None

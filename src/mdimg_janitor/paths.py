@@ -35,6 +35,11 @@ def redirected(path: Path) -> bool:
     )
 
 
+DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{prefix}{number}" for prefix in ("COM", "LPT") for number in "123456789¹²³"
+}
+
+
 def checked(root: Path, rel: str, *, internal: bool = False) -> Path:
     """Reject non-canonical manifest paths and all links, including junctions."""
     if not isinstance(rel, str) or any(c in rel for c in ("\\", ":", "\0")):
@@ -52,11 +57,6 @@ def checked(root: Path, rel: str, *, internal: bool = False) -> Path:
     if not path.resolve().is_relative_to(root):
         raise ValueError(f"Outside vault {rel!r}")
     return path
-
-
-DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
-    f"{prefix}{number}" for prefix in ("COM", "LPT") for number in "123456789¹²³"
-}
 
 
 class Exclusions:

@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from .compress import encoder
 from .paths import checked
-from .scanner import FRONTMATTER_RE, Audit, Index, Link, links
+from .scanner import FRONTMATTER_RE, Audit, Index, Link, fold, links
 from .transaction import Staged, commit, require
 
 
@@ -47,7 +47,7 @@ def dedupe_destination(link, target, index, text):
     # A bare vault-root filename can also match nested Wiki assets.
     if (link.kind.startswith("wiki") and "/" not in target
             and not link.path.startswith(("/", "./", "../"))
-            and len(index.by_name[target.casefold()]) > 1):
+            and len(index.by_name[fold(target)]) > 1):
         return "/" + path
     if link.kind == "html" and text[link.start - 1] not in "\"'":
         return path.replace(" ", "%20")
@@ -107,7 +107,16 @@ def require_parsed_canvases(audit, action):
         raise ValueError(f"Refusing to {action} while canvas file(s) cannot be parsed: {names}")
 
 
-def quarantine(audit, apply):
+def _preview_footer(has_work: bool, hint: str | None):
+    if not hint:
+        return
+    if has_work:
+        print(f"\nNo files were changed. Run this to apply:\n  {hint}")
+    else:
+        print("\nNothing to change — no --apply run is needed.")
+
+
+def quarantine(audit, apply, *, hint: str | None = None):
     require_parsed_canvases(audit, "quarantine")
     paths = audit.orphans
     for path in paths:
@@ -115,9 +124,11 @@ def quarantine(audit, apply):
     print(f"{len(paths)} orphan image(s)")
     if paths and apply:
         return commit(audit, "quarantine", {}, paths, {})
+    if not apply:
+        _preview_footer(bool(paths), hint)
 
 
-def dedupe(audit: Audit, apply: bool):
+def dedupe(audit: Audit, apply: bool, *, hint: str | None = None):
     require_parsed_canvases(audit, "dedupe")
     readonly = set()
     unresolved = {p for link in audit.broken for p in link.targets}
@@ -158,9 +169,11 @@ def dedupe(audit: Audit, apply: bool):
         for path in sorted(set(moves.values())):
             require(checked(audit.root, path), audit.assets[path].hash)
         return commit(audit, "dedupe", edits, list(moves), {})
+    if not apply:
+        _preview_footer(bool(moves), hint)
 
 
-def fix_links(audit, apply):
+def fix_links(audit, apply, *, hint: str | None = None):
     fixes = {}
     for link in audit.broken:
         location = f"{link.note}:{link.line}  {link.raw}"
@@ -173,24 +186,34 @@ def fix_links(audit, apply):
     print(f"{len(fixes)} repair(s) in {len(edits)} note(s)")
     if edits and apply:
         return commit(audit, "fix-links", edits, [], {})
+    if not apply:
+        _preview_footer(bool(edits), hint)
 
 
-def compress(audit, apply, quality, width):
+def compress(audit, apply, quality, width, *, hint: str | None = None):
     backend, encode = encoder()
     print(f"Encoder  {backend}  quality {quality}")
     with tempfile.TemporaryFile() if apply else nullcontext() as spool:
-        return convert(audit, encode, quality, width, spool)
+        manifest, has_work = _convert(audit, encode, quality, width, spool)
+    if not apply:
+        _preview_footer(has_work, hint)
+    return manifest
 
 
 def convert(audit, encode, quality, width, spool):
-    protected = {path for link in audit.broken for path in link.targets} | audit.protected_readonly
+    return _convert(audit, encode, quality, width, spool)[0]
+
+
+def _convert(audit, encode, quality, width, spool):
+    unresolved = {path for link in audit.broken for path in link.targets}
+    readonly = audit.protected_readonly
     conversions, create = {}, {}
     outputs = defaultdict(list)
     for rel, asset in audit.assets.items():
         path = PurePosixPath(rel)
         if path.suffix.lower() in (".png", ".jpg", ".jpeg") and audit.is_oversized(asset):
-            outputs[str(path.with_suffix(".webp")).casefold()].append(rel)
-    existing = {name.casefold() for name in audit.assets}
+            outputs[fold(str(path.with_suffix(".webp")))].append(rel)
+    existing = {fold(name) for name in audit.assets}
     saved = 0
     for key, names in outputs.items():
         if len(names) > 1 or key in existing:
@@ -201,8 +224,9 @@ def convert(audit, encode, quality, width, spool):
         if audit.exclusions.matches(target):
             print(f"Skip (excluded output)  {target}")
             continue
-        if rel in protected:
-            print(f"Skip (unresolved reference)  {rel}")
+        if rel in unresolved or rel in readonly:
+            reason = "unresolved reference" if rel in unresolved else "read-only reference"
+            print(f"Skip ({reason})  {rel}")
             continue
         if checked(audit.root, target).exists():
             print(f"Skip (output exists)  {target}")
@@ -225,5 +249,5 @@ def convert(audit, encode, quality, width, spool):
         print(f"Convert  {rel} -> {target}  (-{gain:,} B)")
     edits = rewrite(audit, {}, conversions, webp=True)
     print(f"{len(conversions)} conversion(s), {len(edits)} note(s), {saved:,} B saved before backups")
-    if create:
-        return commit(audit, "compress", edits, list(conversions), create)
+    manifest = commit(audit, "compress", edits, list(conversions), create) if create else None
+    return manifest, bool(conversions)
