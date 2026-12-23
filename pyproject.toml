@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mdimg-janitor"
-version = "0.1.0"
+version = "0.2.0"
 description = "Audit, repair and shrink local images in Typora and Obsidian vaults"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from .compress import encoder
-from .paths import LIMIT, checked
+from .paths import checked
 from .scanner import Audit, Index, Link, links
 from .transaction import Staged, commit
 
@@ -123,7 +123,7 @@ def convert(audit, encode, quality, width, spool):
     outputs = defaultdict(list)
     for rel, asset in audit.assets.items():
         path = PurePosixPath(rel)
-        if path.suffix.lower() in (".png", ".jpg", ".jpeg") and asset.size > LIMIT:
+        if path.suffix.lower() in (".png", ".jpg", ".jpeg") and audit.is_oversized(asset):
             outputs[str(path.with_suffix(".webp")).casefold()].append(rel)
     existing = {name.casefold() for name in audit.assets}
     saved = 0

@@ -136,6 +136,33 @@ class ScannerTests(Vault):
         self.assertEqual(report["duplicates"][0]["sha256"], hashlib.sha256(payload).hexdigest())
         self.assertEqual(len(report["oversized"]), 3)
 
+    def test_scan_min_kb_is_inclusive(self):
+        size = 150 * 1024
+        self.put("small.jpg", b"x" * (size - 1))
+        self.put("shot.png", b"x" * size)
+        page = self.root / "audit.html"
+        report = json.loads(self.cli("scan", self.root, "--min-kb", 150, "--json", "--report", page))
+        self.assertEqual(report["min_bytes"], size)
+        self.assertEqual(report["summary"]["local_images"], 2)
+        self.assertEqual(report["oversized"], [{"path": "shot.png", "bytes": size}])
+        self.assertIn("At least 150 KiB", page.read_text(encoding="utf-8"))
+        self.assertIn("At least 150 KiB", self.cli("scan", self.root, "--min-kb", 150))
+
+    def test_scan_min_bytes(self):
+        self.put("empty.png", b"")
+        self.put("tiny.jpg", b"abc")
+        for minimum, count in ((0, 2), (3, 1), (4, 0)):
+            with self.subTest(minimum=minimum):
+                report = json.loads(self.cli("scan", self.root, "--min-bytes", minimum, "--json"))
+                self.assertEqual(report["summary"]["oversized_images"], count)
+
+    def test_negative_thresholds_rejected(self):
+        for command in ("scan", "compress"):
+            for flag in ("--min-kb", "--min-bytes"):
+                with self.subTest(command=command, flag=flag):
+                    err = self.cli(command, self.root, flag, -1, code=1)
+                    self.assertIn("non-negative", err)
+
     def test_ignores(self):
         for folder in (".git", ".trash", "node_modules", ".obsidian", ".mdimg_backup",
                        ".mdimg_quarantine", "cache", "a/cache", "other"):
@@ -323,6 +350,25 @@ class ActionTests(Vault):
 
 
 class CompressionTests(Vault):
+    def test_compress_min_kb_and_bytes(self):
+        size = 150 * 1024
+        small = self.put("small.jpg", b"x" * (size - 1))
+        shot = self.put("shot.png", b"x" * size)
+        note = self.put("n.md", "![](small.jpg) ![](shot.png)")
+        encode = Mock(return_value=b"RIFF1234WEBPdata")
+        with patch("mdimg_janitor.operations.encoder", return_value=("mock", encode)):
+            self.cli("compress", self.root)
+            encode.assert_not_called()
+            self.cli("compress", self.root, "--min-bytes", size)
+            encode.assert_called_once_with(shot, 82, None)
+            self.assertTrue(shot.exists())
+            manifest = self.apply("compress", "--min-kb", 150)
+        self.assertTrue(small.exists())
+        self.assertTrue(shot.with_suffix(".webp").exists())
+        self.assertEqual(note.read_bytes(), b"![](small.jpg) ![](shot.webp)")
+        self.undo(manifest)
+        self.assertTrue(shot.exists())
+
     def test_new_webp_ambiguity_aborts_batch(self):
         self.put("left/x.jpg", b"j" * (LIMIT + 1))
         self.put("right/x.webp")

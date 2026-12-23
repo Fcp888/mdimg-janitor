@@ -144,6 +144,10 @@ class Audit:
     notes: dict[str, Note] = field(default_factory=dict)
     assets: dict[str, Asset] = field(default_factory=dict)
     links: list[Link] = field(default_factory=list)
+    min_bytes: int | None = None
+
+    def is_oversized(self, asset: Asset) -> bool:
+        return asset.size > LIMIT if self.min_bytes is None else asset.size >= self.min_bytes
 
     @property
     def broken(self):
@@ -162,10 +166,10 @@ class Audit:
             dict(sha256=h, paths=paths, wasted_bytes=self.assets[paths[0]].size * (len(paths) - 1))
             for h, paths in groups.items() if len(paths) > 1
         ]
-        oversized = [dict(path=p, bytes=a.size) for p, a in sorted(self.assets.items()) if a.size > LIMIT]
+        oversized = [dict(path=p, bytes=a.size) for p, a in sorted(self.assets.items()) if self.is_oversized(a)]
         broken = [link.describe() for link in self.broken]
         orphans = self.orphans
-        return dict(
+        report = dict(
             root=str(self.root),
             summary=dict(notes=len(self.notes), local_images=len(self.assets),
                          remote_images=sum(link.status == "remote" for link in self.links),
@@ -175,13 +179,16 @@ class Audit:
                          oversized_images=len(oversized)),
             broken=broken, orphans=orphans, duplicates=duplicates, oversized=oversized,
         )
+        if self.min_bytes is not None:
+            report["min_bytes"] = self.min_bytes
+        return report
 
 
-def scan(root: Path, ignore=()) -> Audit:
+def scan(root: Path, ignore=(), *, min_bytes: int | None = None) -> Audit:
     root = Path(root).resolve(strict=True)
     if not root.is_dir():
         raise ValueError(f"Expected a vault directory, got {root}")
-    audit = Audit(root, Exclusions(ignore))
+    audit = Audit(root, Exclusions(ignore), min_bytes=min_bytes)
     for rel in walk(root, audit.exclusions):
         path = root / rel
         if path.suffix.lower() in NOTES:

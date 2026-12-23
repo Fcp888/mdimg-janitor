@@ -1,9 +1,15 @@
 # mdimg-janitor
 
+[![CI](https://github.com/Fcp888/mdimg-janitor/actions/workflows/ci.yml/badge.svg)](https://github.com/Fcp888/mdimg-janitor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+
 **Find broken image links, quarantine unused screenshots and shrink Markdown vaults locally.**  
 **在本地检查 Typora 和 Obsidian 图片断链，隔离闲置截图，按需转换 WebP，支持按批次回滚。**
 
 [English](#english) · [中文](#中文) · [CLI](#cli) · [Development / 开发](#development--开发)
+
+![Offline HTML vault audit report](docs/report.png)
 
 ## English
 
@@ -25,7 +31,7 @@ Replace `./vault` with the **whole vault**, including all notes that share image
 
 ```sh
 mdimg-janitor scan ./vault
-mdimg-janitor scan ./vault --json --report audit.html
+mdimg-janitor scan ./vault --min-kb 150 --json --report audit.html
 mdimg-janitor scan ./vault --ignore "exports/**" --ignore "*.generated.md"
 
 mdimg-janitor fix-links ./vault
@@ -34,19 +40,21 @@ mdimg-janitor fix-links ./vault --apply
 mdimg-janitor quarantine ./vault --dry-run
 mdimg-janitor quarantine ./vault --apply
 
-mdimg-janitor compress ./vault --format webp --quality 82
-mdimg-janitor compress ./vault --to webp --quality 82 --resize 1600 --apply
+mdimg-janitor compress ./vault --min-kb 150 --format webp --quality 82 --resize 1600
+mdimg-janitor compress ./vault --min-kb 150 --to webp --quality 82 --resize 1600 --apply
 
 # Substitute the exact manifest path printed by an applied command
 mdimg-janitor rollback "./vault/.mdimg_backup/<run>/manifest.json"
 ```
 
+By default, `scan` flags images **over 1 MiB** and `compress` uses the same cutoff. To include screenshots **at least 150 KiB**, pass `--min-kb 150` or `--min-bytes 153600` to either command. Use one non-negative integer. Smaller images still count in the rest of the audit.
+
 | Command | What to expect |
 | --- | --- |
-| `scan` | Counts notes, image files and remote occurrences. Lists unresolved links with line numbers, orphan paths, SHA-256 groups, redundant bytes and files over 1 MiB. `--json` prints structured data. `--report` creates a new standalone HTML file. |
+| `scan` | Counts notes, image files and remote occurrences. Lists unresolved links with line numbers, orphan paths, SHA-256 groups, redundant bytes and oversized images. `--json` prints structured data. `--report` creates a new standalone HTML file. |
 | `fix-links` | Tries a unique filename, then a unique stem across extensions. Review candidates before applying. A matching name cannot prove identity. |
 | `quarantine` | Moves orphans under `.mdimg_quarantine/<run>/files/` with the vault layout intact. All potential repair targets, including ambiguous ones, are protected. |
-| `compress` | Tries every PNG/JPEG over **1,048,576 bytes**, including orphans. Keeps only strictly smaller WebPs. Skips collisions and unresolved candidates. Rechecks link resolution before committing the batch. |
+| `compress` | Tries every PNG/JPEG that meets the size threshold, including orphans. Keeps only strictly smaller WebPs. Skips collisions and unresolved candidates. Rechecks link resolution before committing the batch. |
 | `rollback` | Immediately restores one run. Use the original manifest in place. Undo overlapping runs newest first. |
 
 All three maintenance commands preview by default. **Only `--apply` writes changes.** A preview of compression actually encodes images to measure savings. Quality ranges from 0 to 100. Pillow with WebP support is preferred. A trusted `cwebp` on an absolute PATH entry is the fallback. `--resize` takes a pixel width and preserves aspect ratio. Pillow only downsizes, while `cwebp` can upscale to the requested width. Re-encoding is lossy and may discard metadata. Review orientation, color and animation before removing any backups. Savings exclude archives and temporary space.
@@ -85,21 +93,23 @@ Writes are atomic **per file** on a local filesystem supporting hard links and a
 
 ```powershell
 $vault = "D:\笔记库"
-mdimg-janitor scan $vault --report "图片体检.html"
+mdimg-janitor scan $vault --min-kb 150 --report "图片体检.html"
 mdimg-janitor scan $vault --json --ignore "导出/**"
 mdimg-janitor fix-links $vault
 mdimg-janitor quarantine $vault
-mdimg-janitor compress $vault --to webp --quality 82 --resize 1600
+mdimg-janitor compress $vault --min-kb 150 --to webp --quality 82 --resize 1600
 ```
 
 后三条命令默认预演，确认结果后在对应命令末尾加 `--apply`。建议先修复，再重新扫描，最后隔离或压缩。每次操作都要重复传入相同的 `--ignore` 参数。HTML 报告可离线打开，只能写入新文件。报告包含本地路径，分享前请检查。
+
+`scan` 默认把大于 1 MiB 的图片列为大图，`compress` 默认使用相同门槛。两个命令都可加 `--min-kb 150` 或 `--min-bytes 153600`，选中 **150 KiB 及以上**的图片。两个参数只能选一个，值为非负整数。较小的图片仍参与其他扫描统计。
 
 | 功能 | 判断规则 |
 | --- | --- |
 | 体检 | 统计笔记、本地图片、远程引用次数、断链、孤图、重复组和大图。重复按 SHA-256 判断，冗余字节按每组保留一份计算。 |
 | 修复 | 优先找唯一同名文件，再找唯一同主文件名的图片。候选有多个时列出并跳过。文件名无法证明原图身份，执行前请核对。 |
 | 隔离 | 保留所有断链候选。其余未引用图片按原目录结构存入 `.mdimg_quarantine/<批次>/files/`。 |
-| 压缩 | 处理大于 1 MiB 的 PNG/JPEG，包括孤图。仅保留严格变小的 WebP。跳过同名冲突与待修复候选。原图和改写前的笔记存入 `.mdimg_backup/<批次>/files/`。 |
+| 压缩 | 处理达到大小门槛的 PNG/JPEG，包括孤图。仅保留严格变小的 WebP。跳过同名冲突与待修复候选。原图和改写前的笔记存入 `.mdimg_backup/<批次>/files/`。 |
 | 回滚 | 使用原位置的清单执行 `mdimg-janitor rollback "清单完整路径"`，立即恢复一个批次。多个批次有重叠时从最新的开始。 |
 
 **扫描范围决定孤图判断。** 支持 UTF-8（可带 BOM）和带 BOM 的 UTF-16，保留换行、标题、锚点、URL 编码风格和 Wiki 尺寸参数。Markdown、HTML 默认相对笔记，前导斜杠表示库根，Wiki 支持唯一文件名或路径后缀。越界链接不修复。围栏代码、行内代码、HTML 注释和远程图片不计入本地引用。

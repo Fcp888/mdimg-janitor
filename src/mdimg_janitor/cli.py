@@ -20,12 +20,18 @@ def parser():
         ("scan", "Audit a vault without changing it"),
         ("fix-links", "Repair unambiguous broken links"),
         ("quarantine", "Archive unreferenced images"),
-        ("compress", "Convert PNG/JPEG files over 1 MiB to WebP"),
+        ("compress", "Convert large PNG/JPEG files to WebP"),
     ):
         cmd = commands.add_parser(name, help=help_text)
         cmd.add_argument("root", type=Path)
         cmd.add_argument("--ignore", action="append", default=[], metavar="GLOB",
                          help="Exclude a vault-relative path or basename (repeatable)")
+        if name in ("scan", "compress"):
+            size = cmd.add_mutually_exclusive_group()
+            size.add_argument("--min-kb", type=int, metavar="N",
+                              help="Include images at least N KiB (default: over 1 MiB)")
+            size.add_argument("--min-bytes", type=int, metavar="N",
+                              help="Include images at least N bytes (default: over 1 MiB)")
         if name == "scan":
             cmd.add_argument("--json", action="store_true", help="Write JSON to stdout")
             cmd.add_argument("--report", type=Path, metavar="FILE.html", help="Create a new offline HTML report")
@@ -47,13 +53,18 @@ def run(args):
         rollback(args.manifest)
         print(f"Restored from {args.manifest}")
         return
+    min_bytes = None
+    if args.command in ("scan", "compress"):
+        min_bytes = args.min_kb * 1024 if args.min_kb is not None else args.min_bytes
+        if min_bytes is not None and min_bytes < 0:
+            raise ValueError("--min-kb and --min-bytes must be non-negative")
     if args.command == "compress":
         if not 0 <= args.quality <= 100 or (args.resize is not None and args.resize <= 0):
             raise ValueError("Expected quality 0–100 and positive resize width")
     root = args.root.resolve(strict=True)
     writing = getattr(args, "apply", False)
     with lock(root) if writing else nullcontext():
-        audit = scan(root, args.ignore)
+        audit = scan(root, args.ignore, min_bytes=min_bytes)
         if args.command == "scan":
             report = audit.report()
             if args.report:

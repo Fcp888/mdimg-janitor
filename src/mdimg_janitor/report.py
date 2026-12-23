@@ -5,12 +5,16 @@ from html import escape
 
 def metrics(report):
     s = report["summary"]
+    threshold = "Over 1 MiB"
+    if "min_bytes" in report:
+        size = report["min_bytes"]
+        threshold = f"At least {size // 1024:,} KiB" if size % 1024 == 0 else f"At least {size:,} B"
     return [
         ("Notes", s["notes"]), ("Local images", s["local_images"]),
         ("Remote references", s["remote_images"]), ("Broken links", s["broken_links"]),
         ("Orphan images", s["orphan_images"]), ("Duplicate groups", s["duplicate_groups"]),
         ("Duplicate waste", f'{s["wasted_bytes"] / 1_000_000:.2f} MB'),
-        ("Over 1 MiB", s["oversized_images"]),
+        (threshold, s["oversized_images"]),
     ]
 
 
