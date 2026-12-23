@@ -11,8 +11,8 @@ from urllib.parse import quote
 
 from .compress import encoder
 from .paths import checked
-from .scanner import Audit, Index, Link, links
-from .transaction import Staged, commit
+from .scanner import FRONTMATTER_RE, Audit, Index, Link, links
+from .transaction import Staged, commit, require
 
 
 def destination(link: Link, target: str) -> str:
@@ -36,14 +36,26 @@ def destination(link: Link, target: str) -> str:
             if " " not in link.raw:
                 path = path.replace(" ", "%20")
         if link.kind == "html":
-            path = html.escape(path, quote=True)
+            path = html.escape(path.replace("'", "%27"), quote=True)
     if "\\" in link.raw and "/" not in link.raw:
         path = path.replace("/", "\\")
     return path
 
 
-def rewrite(audit: Audit, fixes: dict[Link, str], conversions: dict[str, str]):
-    index = Index((audit.assets.keys() - conversions.keys()) | set(conversions.values()), audit.exclusions)
+def dedupe_destination(link, target, index, text):
+    path = destination(link, target)
+    # A bare vault-root filename can also match nested Wiki assets.
+    if (link.kind.startswith("wiki") and "/" not in target
+            and not link.path.startswith(("/", "./", "../"))
+            and len(index.by_name[target.casefold()]) > 1):
+        return "/" + path
+    if link.kind == "html" and text[link.start - 1] not in "\"'":
+        return path.replace(" ", "%20")
+    return path
+
+
+def rewrite(audit: Audit, fixes: dict[Link, str], moves: dict[str, str], *, webp=False):
+    index = Index((audit.assets.keys() - moves.keys()) | set(moves.values()), audit.exclusions)
     grouped = defaultdict(list)
     for link in audit.links:
         grouped[link.note].append(link)
@@ -56,19 +68,22 @@ def rewrite(audit: Audit, fixes: dict[Link, str], conversions: dict[str, str]):
         for link in original:
             target = fixes.get(link)
             if link.status == "ok":
-                target = conversions.get(link.targets[0])
+                target = moves.get(link.targets[0])
             if target:
-                if link in fixes or not re.search(r"\.(png|jpe?g)$", link.raw, re.I):
-                    replacement = destination(link, target)
-                else:
+                if webp and re.search(r"\.(png|jpe?g)$", link.raw, re.I):
                     # Preserve the exact spelling and escaping of an existing path.
                     replacement = link.raw.rsplit(".", 1)[0] + ".webp"
+                elif not webp and link.status == "ok":
+                    replacement = dedupe_destination(link, target, index, note.text)
+                    print(f"Rewrite  {rel}:{link.line}  {link.raw} -> {replacement}")
+                else:
+                    replacement = destination(link, target)
                 pieces.extend([note.text[offset:link.start], replacement])
                 offset = link.end
                 expected.append((target,))
             else:
                 expected.append(link.targets if link.status == "ok" else None)
-        if not pieces and not conversions:
+        if not pieces and not moves:
             continue
         updated = "".join([*pieces, note.text[offset:]])
         after = list(links(rel, updated, index))
@@ -86,16 +101,63 @@ def rewrite(audit: Audit, fixes: dict[Link, str], conversions: dict[str, str]):
     return edits
 
 
-def quarantine(audit, apply):
+def require_parsed_canvases(audit, action):
     if audit.unparsed_canvases:
         names = ", ".join(audit.unparsed_canvases)
-        raise ValueError(f"Refusing to quarantine while canvas file(s) cannot be parsed: {names}")
+        raise ValueError(f"Refusing to {action} while canvas file(s) cannot be parsed: {names}")
+
+
+def quarantine(audit, apply):
+    require_parsed_canvases(audit, "quarantine")
     paths = audit.orphans
     for path in paths:
         print(f"Quarantine  {path}")
     print(f"{len(paths)} orphan image(s)")
     if paths and apply:
         return commit(audit, "quarantine", {}, paths, {})
+
+
+def dedupe(audit: Audit, apply: bool):
+    require_parsed_canvases(audit, "dedupe")
+    readonly = set()
+    unresolved = {p for link in audit.broken for p in link.targets}
+    for link in audit.readonly_refs:
+        targets = readonly if link.status == "ok" else unresolved
+        targets.update(link.targets)
+    referenced = set()
+    # The Markdown tokenizer also sees embeds in YAML, even under custom keys.
+    headers = {rel: match.end() for rel, note in audit.notes.items()
+               if (match := FRONTMATTER_RE.match(note.text))}
+    for link in audit.links:
+        if link.status == "ok":
+            targets = readonly if link.start < headers.get(link.note, 0) else referenced
+            targets.update(link.targets)
+
+    def rank(path):
+        tier = 0 if path in readonly else 1 if path in referenced else 2
+        return tier, len(path), path
+
+    moves = {}
+    for digest, paths in audit.duplicate_groups():
+        keep = min(paths, key=rank)
+        print(f"Keep  {keep}  (SHA-256 {digest})")
+        for path in paths:
+            if path == keep:
+                continue
+            if path in readonly or path in unresolved:
+                reason = "read-only reference" if path in readonly else "unresolved reference"
+                print(f"Skip ({reason})  {path}")
+                continue
+            moves[path] = keep
+            print(f"Quarantine  {path} -> .mdimg_quarantine/<run>/files/{path}")
+
+    edits = rewrite(audit, {}, moves)
+    print(f"{len(moves)} duplicate image(s), {len(edits)} note(s) to rewrite")
+    if moves and apply:
+        # Survivors are outside the transaction's changed-file integrity checks.
+        for path in sorted(set(moves.values())):
+            require(checked(audit.root, path), audit.assets[path].hash)
+        return commit(audit, "dedupe", edits, list(moves), {})
 
 
 def fix_links(audit, apply):
@@ -161,7 +223,7 @@ def convert(audit, encode, quality, width, spool):
         if spool is not None:
             create[target] = Staged.write(spool, data)
         print(f"Convert  {rel} -> {target}  (-{gain:,} B)")
-    edits = rewrite(audit, {}, conversions)
+    edits = rewrite(audit, {}, conversions, webp=True)
     print(f"{len(conversions)} conversion(s), {len(edits)} note(s), {saved:,} B saved before backups")
     if create:
         return commit(audit, "compress", edits, list(conversions), create)

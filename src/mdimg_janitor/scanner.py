@@ -164,7 +164,7 @@ def frontmatter_links(note: str, text: str, index: Index) -> list[Link]:
         if not stripped or stripped.startswith("#"):
             continue
         values: list[str] = []
-        if line_text.startswith((" ", "\t")) and stripped.startswith("- ") and current_key in IMAGE_KEYS:
+        if stripped.startswith("- ") and current_key in IMAGE_KEYS:
             values.append(stripped[2:].strip())
         else:
             key_match = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", stripped)
@@ -172,14 +172,15 @@ def frontmatter_links(note: str, text: str, index: Index) -> list[Link]:
                 current_key = key_match.group(1).casefold()
                 rhs = key_match.group(2).strip()
                 if current_key in IMAGE_KEYS and rhs:
-                    if rhs.startswith("[") and rhs.endswith("]"):
-                        values.extend(part.strip() for part in rhs[1:-1].split(",") if part.strip())
+                    inline = re.fullmatch(r"\[(?!\[)(.*)\](?:\s+#.*)?", rhs)
+                    if inline:
+                        values.extend(part.strip() for part in inline[1].split(",") if part.strip())
                     else:
                         values.append(rhs)
             else:
                 current_key = None
         for val in values:
-            item = _strip_quotes(val)
+            item = _strip_quotes(re.split(r"\s+#", val, maxsplit=1)[0])
             wiki = False
             wiki_match = WIKI_EXTRACT.search(item)
             if wiki_match:
@@ -250,13 +251,18 @@ class Audit:
         protected = {p for link in self.links for p in link.targets} | self.protected_readonly
         return sorted(self.assets.keys() - protected)
 
-    def report(self):
+    def duplicate_groups(self):
         groups = defaultdict(list)
         for name, asset in sorted(self.assets.items()):
             groups[asset.hash].append(name)
+        for digest, paths in groups.items():
+            if len(paths) > 1:
+                yield digest, paths
+
+    def report(self):
         duplicates = [
             dict(sha256=h, paths=paths, wasted_bytes=self.assets[paths[0]].size * (len(paths) - 1))
-            for h, paths in groups.items() if len(paths) > 1
+            for h, paths in self.duplicate_groups()
         ]
         oversized = [dict(path=p, bytes=a.size) for p, a in sorted(self.assets.items()) if self.is_oversized(a)]
         readonly_broken = [link for link in self.readonly_refs if link.status not in ("ok", "remote")]

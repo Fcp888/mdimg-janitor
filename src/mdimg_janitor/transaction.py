@@ -15,7 +15,12 @@ from uuid import uuid4
 from .paths import IMAGES, NOTES, checked, digest, redirected, sha
 from .scanner import Audit
 
-STORES = {"quarantine": ".mdimg_quarantine", "fix-links": ".mdimg_backup", "compress": ".mdimg_backup"}
+STORES = {
+    "quarantine": ".mdimg_quarantine",
+    "dedupe": ".mdimg_quarantine",
+    "fix-links": ".mdimg_backup",
+    "compress": ".mdimg_backup",
+}
 
 
 @dataclass(frozen=True)

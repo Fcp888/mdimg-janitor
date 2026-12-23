@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import quote
 
-from mdimg_janitor import transaction
+from mdimg_janitor import operations, transaction
 from mdimg_janitor.cli import main
 from mdimg_janitor.compress import encoder
 from mdimg_janitor.paths import LIMIT
@@ -347,6 +347,208 @@ class ActionTests(Vault):
             err = self.cli("fix-links", self.root, "--apply", code=1)
         self.assertIn("junction", err)
         self.assertFalse((self.root / ".mdimg_backup").exists())
+
+
+class DedupeTests(Vault):
+    def test_preview_apply_and_rollback_multiple_formats(self):
+        keep = self.put("a.png")
+        copy = self.put("copies/old image.jpg")
+        extra = self.put("unused.gif")
+        source = ('![x](../copies/old%20image.jpg?q=1#crop "title")\r\n'
+                  '![[old image.jpg#anchor|300]] [[copies/old image.jpg]]\r\n'
+                  '<img src="/copies/old image.jpg" alt="demo">\r\n'
+                  '`![[old image.jpg]]` <!-- ![](../copies/old image.jpg) -->\r\n')
+        before = codecs.BOM_UTF8 + source.encode()
+        note = self.put("sub/x.md", before)
+        other = self.put("y.markdown", '![](a.png)\n[ref]: <./copies/old image.jpg> "title"')
+        original = other.read_bytes()
+        for args in ([], ["--dry-run"]):
+            out = self.cli("dedupe", self.root, *args)
+            self.assertIn("DRY RUN", out)
+            self.assertIn("Keep  a.png", out)
+            self.assertEqual(out.count("Rewrite  "), 5)
+            self.assertIn("sub/x.md:1  ../copies/old%20image.jpg -> ../a.png", out)
+            self.assertIn("y.markdown:2", out)
+            for path in ("copies/old image.jpg", "unused.gif"):
+                self.assertIn(f".mdimg_quarantine/<run>/files/{path}", out)
+            self.assertEqual(note.read_bytes(), before)
+            self.assertEqual(other.read_bytes(), original)
+            self.assertTrue(copy.exists() and extra.exists())
+            self.assertFalse((self.root / ".mdimg_quarantine").exists())
+            self.assertFalse((self.root / ".mdimg.lock").exists())
+
+        manifest = self.apply("dedupe")
+        self.assertEqual(manifest.parents[1], self.root / ".mdimg_quarantine")
+        doc = json.loads(manifest.read_bytes())
+        self.assertEqual(doc["action"], "dedupe")
+        self.assertEqual({c["path"] for c in doc["changes"]},
+                         {"sub/x.md", "y.markdown", "copies/old image.jpg", "unused.gif"})
+        self.assertEqual((manifest.parent / "files/copies/old image.jpg").read_bytes(), b"png")
+        self.assertEqual(keep.read_bytes(), b"png")
+        self.assertFalse(copy.exists() or extra.exists())
+        expected = ('![x](../a.png?q=1#crop "title")\r\n'
+                    '![[a.png#anchor|300]] [[a.png]]\r\n'
+                    '<img src="/a.png" alt="demo">\r\n'
+                    '`![[old image.jpg]]` <!-- ![](../copies/old image.jpg) -->\r\n')
+        self.assertEqual(note.read_bytes(), codecs.BOM_UTF8 + expected.encode())
+        self.assertEqual(other.read_bytes(), b'![](a.png)\n[ref]: <./a.png> "title"')
+        self.assertFalse(scan(self.root).broken)
+        self.assertNotIn("Manifest", self.cli("dedupe", self.root, "--apply"))
+        self.undo(manifest)
+        self.assertEqual(note.read_bytes(), before)
+        self.assertEqual(other.read_bytes(), original)
+        self.assertEqual(copy.read_bytes(), extra.read_bytes())
+        self.assertEqual(copy.read_bytes(), keep.read_bytes())
+
+    def test_shortest_referenced_then_lexical_and_orphan_fallback(self):
+        for name in ("a.png", "aa/long.png", "zz.png", "yy.png"):
+            self.put(name)
+        self.put("unused.png", b"other")
+        self.put("b.jpg", b"other")
+        note = self.put("links.md", "![](zz.png) ![[aa/long.png]] [file](yy.png)")
+        self.apply("dedupe")
+        self.assertEqual(set(scan(self.root).assets), {"yy.png", "b.jpg"})
+        self.assertEqual(note.read_bytes(), b"![](yy.png) ![[yy.png]] [file](yy.png)")
+
+    def test_readonly_preferred_and_all_protected_copies_survive(self):
+        for name in ("a.png", "assets/board.png", "assets/cover-long.png"):
+            self.put(name)
+        self.put("b.jpg", b"banner")
+        self.put("assets/banner.jpg", b"banner")
+        board = self.put("map.canvas", '{"nodes":[{"type":"file","file":"assets/board.png"}]}')
+        header = ('---\ncover: "[[assets/cover-long.png]]"\n'
+                  'images:\n  - ./assets/banner.jpg\n---\n')
+        note = self.put("note.md", header + "![](a.png) ![[b.jpg]]")
+        original = board.read_bytes()
+        manifest = self.apply("dedupe")
+        self.assertEqual(set(scan(self.root).assets),
+                         {"assets/board.png", "assets/cover-long.png", "assets/banner.jpg"})
+        self.assertEqual(board.read_bytes(), original)
+        self.assertEqual(note.read_bytes(), (header + "![](assets/board.png) ![[assets/banner.jpg]]").encode())
+        self.assertNotIn("Manifest", self.cli("dedupe", self.root, "--apply"))
+        self.undo(manifest)
+        self.assertEqual(note.read_bytes(), (header + "![](a.png) ![[b.jpg]]").encode())
+
+    def test_frontmatter_embeds_in_custom_fields_stay_readonly(self):
+        self.put("assets/header.png")
+        self.put("a.png")
+        note = self.put("n.md", '---\ncustom: "![[assets/header.png]]"\n---\n![](a.png)')
+        self.apply("dedupe")
+        self.assertEqual(note.read_bytes(), b'---\ncustom: "![[assets/header.png]]"\n---\n![](assets/header.png)')
+
+    def test_only_protected_duplicates_make_no_transaction(self):
+        for name in ("a.png", "b.png", "c.png", "one/x.png", "two/x.png"):
+            self.put(name)
+        header = '---\ncover: "a.png" # main\nimages:\n- b.png\n- c.png\n---\n'
+        note = self.put("note.md", header)
+        self.put("map.canvas", '{"nodes":[{"type":"file","file":"x.png"}]}')
+        out = self.cli("dedupe", self.root, "--apply")
+        self.assertNotIn("Manifest", out)
+        self.assertIn("Skip (read-only reference)", out)
+        self.assertIn("Skip (unresolved reference)", out)
+        self.assertEqual(note.read_bytes(), header.encode())
+        self.assertEqual(len(scan(self.root).assets), 5)
+        self.assertFalse((self.root / ".mdimg_quarantine").exists())
+
+    def test_wiki_basename_collision_and_unquoted_html(self):
+        self.put("a b.png")
+        self.put("other/a b.png", b"different")
+        self.put("duplicate.png")
+        self.put("map.canvas", '{"nodes":[{"type":"file","file":"/a b.png"}]}')
+        note = self.put("sub/n.md", "![[duplicate.png]] ![[../duplicate.png]] <img src=../duplicate.png>")
+        self.apply("dedupe")
+        self.assertEqual(note.read_bytes(), b"![[/a b.png]] ![[../a b.png]] <img src=../a%20b.png>")
+        self.assertEqual([link.targets for link in scan(self.root).links], [("a b.png",)] * 3)
+
+    def test_no_abbreviated_apply(self):
+        self.put("a.png")
+        self.put("b.png")
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+            main(["dedupe", str(self.root), "--app"])
+        self.assertEqual(exc.exception.code, 2)
+        self.assertTrue((self.root / "b.png").exists())
+
+    def test_broken_and_ambiguous_candidates_untouched(self):
+        for path in ("one/x.png", "two/x.png", "three/test.jpg", "a.png", "duplicate.png"):
+            self.put(path)
+        note = self.put("note.md", "![[x.png]] ![](lost/test.png) ![](three/test.jpg) ![](a.png)")
+        before = note.read_bytes()
+        broken = scan(self.root).broken
+        self.assertEqual([link.status for link in broken], ["ambiguous", "repairable"])
+        out = self.cli("dedupe", self.root, "--apply")
+        self.assertIn("Skip (unresolved reference)", out)
+        audit = scan(self.root)
+        self.assertEqual(audit.broken, broken)
+        self.assertEqual(set(audit.assets), {"one/x.png", "two/x.png", "three/test.jpg", "a.png"})
+        self.assertEqual(note.read_bytes(), before)
+
+    def test_unparsed_canvas_refuses_entire_batch(self):
+        self.put("a.png")
+        self.put("copy.png")
+        note = self.put("note.md", "![](a.png) ![](copy.png)")
+        self.put("broken.canvas", "{bad")
+        for args in ([], ["--apply"]):
+            self.assertIn("broken.canvas", self.cli("dedupe", self.root, *args, code=1))
+        self.assertTrue((self.root / "copy.png").exists())
+        self.assertEqual(note.read_bytes(), b"![](a.png) ![](copy.png)")
+        self.assertFalse((self.root / ".mdimg_quarantine").exists())
+        self.assertFalse((self.root / ".mdimg.lock").exists())
+
+    def test_different_bytes_and_ignored_files_no_transaction(self):
+        self.put("a.png", b"ab")
+        self.put("other/a.png", b"ac")
+        self.put("unique.png", b"abc")
+        copy = self.put("private/copy.png", b"ab")
+        self.put("bad.canvas", "{")
+        out = self.cli("dedupe", self.root, "--ignore", "private/**", "--ignore", "*.canvas", "--apply")
+        self.assertNotIn("Manifest", out)
+        self.assertFalse((self.root / ".mdimg_quarantine").exists())
+        self.assertEqual(copy.read_bytes(), b"ab")
+        self.assertEqual(len(scan(self.root).assets), 4)
+
+    def test_changed_survivor_aborts_before_commit(self):
+        keep = self.put("a.png")
+        copy = self.put("copy.png")
+        note = self.put("note.md", "![](a.png) ![](copy.png)")
+        audit = scan(self.root)
+        keep.write_bytes(b"new")
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, "Integrity conflict"):
+            operations.dedupe(audit, apply=True)
+        self.assertEqual(copy.read_bytes(), b"png")
+        self.assertEqual(note.read_bytes(), b"![](a.png) ![](copy.png)")
+        self.assertFalse((self.root / ".mdimg_quarantine").exists())
+
+    def test_rollback_conflict_does_not_partially_restore(self):
+        self.put("a.png")
+        copy = self.put("b.png")
+        note = self.put("note.md", "![](a.png) ![](b.png)")
+        manifest = self.apply("dedupe")
+        note.write_bytes(b"user edits")
+        self.assertIn("Integrity conflict", self.cli("rollback", manifest, code=1))
+        self.assertEqual(note.read_bytes(), b"user edits")
+        self.assertFalse(copy.exists())
+
+    def test_failure_during_quarantine_recovers_note_and_first_copy(self):
+        self.put("a.png")
+        first = self.put("b.png")
+        second = self.put("c.png")
+        note = self.put("note.md", "![](a.png) ![](b.png) ![](c.png)")
+        before = note.read_bytes()
+        unlink = Path.unlink
+
+        def fail_second(path, *args, **kwargs):
+            if path == second:
+                self.assertFalse(first.exists())
+                self.assertNotEqual(note.read_bytes(), before)
+                raise OSError("simulated quarantine error")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", fail_second):
+            err = self.cli("dedupe", self.root, "--apply", code=1)
+        self.assertIn("simulated quarantine error", err)
+        self.assertIn("Rolled back", err)
+        self.assertEqual(note.read_bytes(), before)
+        self.assertEqual(first.read_bytes(), second.read_bytes())
 
 
 class CompressionTests(Vault):

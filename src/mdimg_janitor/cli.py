@@ -20,9 +20,10 @@ def parser():
         ("scan", "Audit a vault without changing it"),
         ("fix-links", "Repair unambiguous broken links"),
         ("quarantine", "Archive unreferenced images"),
+        ("dedupe", "Redirect links and quarantine exact SHA-256 duplicates"),
         ("compress", "Convert large PNG/JPEG files to WebP"),
     ):
-        cmd = commands.add_parser(name, help=help_text)
+        cmd = commands.add_parser(name, help=help_text, allow_abbrev=name != "dedupe")
         cmd.add_argument("root", type=Path)
         cmd.add_argument("--ignore", action="append", default=[], metavar="GLOB",
                          help="Exclude a vault-relative path or basename (repeatable)")
@@ -80,6 +81,8 @@ def run(args):
             manifest = operations.compress(audit, writing, args.quality, args.resize)
         elif args.command == "fix-links":
             manifest = operations.fix_links(audit, writing)
+        elif args.command == "dedupe":
+            manifest = operations.dedupe(audit, writing)
         else:
             manifest = operations.quarantine(audit, writing)
         if manifest:
