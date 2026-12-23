@@ -37,8 +37,7 @@ def redirected(path: Path) -> bool:
 
 def checked(root: Path, rel: str, *, internal: bool = False) -> Path:
     """Reject non-canonical manifest paths and all links, including junctions."""
-    bad = ("\\", ":", "\0") if os.name == "nt" else ("\\", "\0")
-    if not isinstance(rel, str) or any(c in rel for c in bad):
+    if not isinstance(rel, str) or any(c in rel for c in ("\\", ":", "\0")):
         raise ValueError(f"Unsafe path {rel!r}")
     path = root
     for part in rel.split("/"):

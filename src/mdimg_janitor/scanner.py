@@ -99,8 +99,7 @@ class Index:
         short = wiki and not absolute and not path.startswith(("./", "../"))
         base = "" if absolute or short else posixpath.dirname(note)
         rel = posixpath.normpath(posixpath.join(base, path.lstrip("/")))
-        bad_colon = ":" in path if os.name == "nt" else False
-        if rel == ".." or rel.startswith("../") or bad_colon or "\0" in path or path.startswith("//"):
+        if rel == ".." or rel.startswith("../") or ":" in path or "\0" in path or path.startswith("//"):
             return "unsafe", ()
         if self.exclusions.matches(rel):
             return "ignored", ()
