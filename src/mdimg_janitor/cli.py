@@ -71,6 +71,7 @@ def run(args):
             if args.report:
                 if args.report.suffix.lower() not in (".html", ".htm"):
                     raise ValueError("Expected an .html or .htm report path")
+                args.report.parent.mkdir(parents=True, exist_ok=True)
                 with args.report.open("x", encoding="utf-8") as file:
                     file.write(dashboard(report))
             print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else plain(report))

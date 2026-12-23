@@ -6,6 +6,8 @@ import json
 import os
 import posixpath
 import re
+import sys
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -76,7 +78,8 @@ class Asset:
 
 
 def key(path):
-    return path.casefold() if os.name == "nt" else path
+    norm = unicodedata.normalize("NFC", path)
+    return norm.casefold() if os.name == "nt" or sys.platform == "darwin" else norm
 
 
 class Index:
@@ -88,20 +91,21 @@ class Index:
         for rel in sorted(names):
             self.exact[key(rel)].append(rel)
             file = PurePosixPath(rel)
-            self.by_name[file.name.casefold()].append(rel)
-            self.by_stem[file.stem.casefold()].append(rel)
+            self.by_name[unicodedata.normalize("NFC", file.name).casefold()].append(rel)
+            self.by_stem[unicodedata.normalize("NFC", file.stem).casefold()].append(rel)
 
     def resolve(self, note, path, wiki):
         absolute = path.startswith("/")
         short = wiki and not absolute and not path.startswith(("./", "../"))
         base = "" if absolute or short else posixpath.dirname(note)
         rel = posixpath.normpath(posixpath.join(base, path.lstrip("/")))
-        if rel == ".." or rel.startswith("../") or ":" in path or "\0" in path or path.startswith("//"):
+        bad_colon = ":" in path if os.name == "nt" else False
+        if rel == ".." or rel.startswith("../") or bad_colon or "\0" in path or path.startswith("//"):
             return "unsafe", ()
         if self.exclusions.matches(rel):
             return "ignored", ()
         name = PurePosixPath(rel)
-        matches = self.by_name.get(name.name.casefold(), [])
+        matches = self.by_name.get(unicodedata.normalize("NFC", name.name).casefold(), [])
         found = self.exact.get(key(rel), [])
         if short and ("/" not in rel or not found):
             found = [p for p in matches if key("/" + p).endswith(key("/" + rel))]
@@ -109,7 +113,7 @@ class Index:
             return "ok", tuple(found)
         if found:
             return "ambiguous", tuple(found)
-        candidates = matches or self.by_stem.get(name.stem.casefold(), [])
+        candidates = matches or self.by_stem.get(unicodedata.normalize("NFC", name.stem).casefold(), [])
         if len(candidates) > 1:
             return "ambiguous", tuple(candidates)
         return ("repairable" if candidates else "missing"), tuple(candidates)

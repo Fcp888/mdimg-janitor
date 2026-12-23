@@ -9,13 +9,16 @@ def metrics(report):
     if "min_bytes" in report:
         size = report["min_bytes"]
         threshold = f"At least {size // 1024:,} KiB" if size % 1024 == 0 else f"At least {size:,} B"
-    return [
+    rows = [
         ("Notes", s["notes"]), ("Local images", s["local_images"]),
         ("Remote references", s["remote_images"]), ("Broken links", s["broken_links"]),
         ("Orphan images", s["orphan_images"]), ("Duplicate groups", s["duplicate_groups"]),
         ("Duplicate waste", f'{s["wasted_bytes"] / 1_000_000:.2f} MB'),
         (threshold, s["oversized_images"]),
     ]
+    if s.get("unparsed_canvases"):
+        rows.append(("Unparsed canvases", s["unparsed_canvases"]))
+    return rows
 
 
 def sections(report):
@@ -23,6 +26,8 @@ def sections(report):
         (f'{b["note"]}:{b["line"]}', b["path"], b["status"], "\n".join(b["candidates"]))
         for b in report["broken"]
     ]
+    if report.get("unparsed_canvases"):
+        yield "Unparsed canvases", ("Path",), [(p,) for p in report["unparsed_canvases"]]
     yield "Orphan images", ("Unreferenced path",), [(p,) for p in report["orphans"]]
     yield "Duplicate groups", ("SHA-256", "Files", "Redundant bytes"), [
         (d["sha256"], "\n".join(d["paths"]), f'{d["wasted_bytes"]:,}') for d in report["duplicates"]
@@ -69,7 +74,7 @@ def dashboard(report):
 <header><small>MDIMG-JANITOR &nbsp; / &nbsp; LOCAL AUDIT</small>
 <h1>Vault image audit</h1><p>{escape(report['root'])}</p></header><main>"""]
     for label, value in metrics(report):
-        cls = "alert" if label in ("Broken links", "Orphan images") and value else ""
+        cls = "alert" if label in ("Broken links", "Orphan images", "Unparsed canvases") and value else ""
         out.append(f'<article class="{cls}">{label}<b>{value}</b></article>')
     out.append("</main>")
     for name, headings, rows in sections(report):
