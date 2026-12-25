@@ -91,7 +91,7 @@ mdimg-janitor rollback "./vault/.mdimg_quarantine/<run>/manifest.json"
 
 - Scans `.md`, `.markdown` and `.mdown` in UTF-8 (optional BOM) or BOM-marked UTF-16. Edits replace destination spans only, preserving line endings, titles, query strings, fragments and wiki options. A decoding error stops the operation.
 - Markdown and HTML paths are relative to the note. A leading slash starts at the vault root. Wiki paths may use a unique suffix or basename. Explicit `./` and `../` are note-relative. Matching follows host case rules on Windows and Linux. Paths escaping the root are flagged and never repaired. URLs and data URIs are skipped. Ordinary links to image files and image definitions also protect assets.
-- Ignores backtick and tilde fences, inline code spans and HTML comments. Protects images in Obsidian `.canvas` JSON file nodes and common YAML frontmatter fields (`cover`, `image`, `images`, `banner`, `thumbnail`, `social_image`, `og_image`, `featured_image`, `hero`, `header_image`, `attachments`). These files stay in place during `dedupe`, `quarantine` and `compress`. Unparsed canvases block both `dedupe` and `quarantine`.
+- Ignores backtick and tilde fences, inline code spans and HTML comments. Protects images in Obsidian `.canvas` JSON file nodes and common YAML frontmatter fields (`cover`, `image`, `images`, `banner`, `thumbnail`, `social_image`, `og_image`, `featured_image`, `hero`, `header_image`, `attachments`). These files stay in place during `dedupe`, `quarantine` and `compress`. Unparsed canvases block `dedupe`, `quarantine`, and `compress`.
 - CSS, plugin-generated embeds, `srcset`, indented code, complex YAML and custom Typora root settings remain out of scope. An orphan is only unreferenced **within the scanned scope**.
 - Skips symlinks, junctions, `.git`, `node_modules`, `.obsidian`, `.trash`, `.mdimg_quarantine` and `.mdimg_backup`. Repeat `--ignore` on each command. Globs use case-sensitive Python `fnmatch` against basenames and vault-relative paths with forward slashes. Ignored notes cannot protect images or receive rewritten links.
 - Exit codes are 0 for a completed audit or operation (including findings and skips), 1 for operational errors and 2 for invalid command syntax. Reports include private paths. Review them before sharing.
@@ -162,6 +162,6 @@ python -m pip install -e ".[compress]" pytest
 python -m pytest -q
 ```
 
-CI covers Windows and Linux on Python 3.10–3.14, first without optional dependencies and then with Pillow. Tests use synthetic temporary vaults.
+CI covers Ubuntu (Python 3.10, 3.12, 3.14), Windows (3.13), and macOS (3.13) across 5 jobs, first without optional dependencies and then with Pillow. Tests use synthetic temporary vaults.
 
 [MIT License](LICENSE) © Fcp888

@@ -79,6 +79,9 @@ def next_steps(report, root_arg: str, ignore=(), min_bytes: int | None = None,
         )
     s = report["summary"]
     extra = _ignore_flags(ignore)
+    size_flags = []
+    if min_bytes is not None:
+        size_flags = ["--min-kb", str(min_bytes // 1024)] if min_bytes % 1024 == 0 else ["--min-bytes", str(min_bytes)]
     suggestions = []
     if any(item["status"] == "repairable" for item in report["broken"]):
         suggestions.append(("Preview link fixes", ["mdimg-janitor", "fix-links", root_arg, *extra]))
@@ -87,12 +90,9 @@ def next_steps(report, root_arg: str, ignore=(), min_bytes: int | None = None,
     if s["orphan_images"]:
         suggestions.append(("Preview orphan cleanup", ["mdimg-janitor", "quarantine", root_arg, *extra]))
     if s["oversized_images"]:
-        size_flags = []
-        if min_bytes is not None:
-            size_flags = ["--min-kb", str(min_bytes // 1024)] if min_bytes % 1024 == 0 else ["--min-bytes", str(min_bytes)]
         suggestions.append(("Preview WebP shrink", ["mdimg-janitor", "compress", root_arg, *size_flags, "--to", "webp", *extra]))
     if suggestions and report_path is None:
-        suggestions.append(("Save HTML report", ["mdimg-janitor", "scan", root_arg, "--report", "audit.html", *extra]))
+        suggestions.append(("Save HTML report", ["mdimg-janitor", "scan", root_arg, *size_flags, "--report", "audit.html", *extra]))
     if suggestions:
         lines.append("")
         lines.append("Suggested next commands:")

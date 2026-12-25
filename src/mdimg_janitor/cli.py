@@ -61,6 +61,7 @@ def parser():
         description="Audit, repair, deduplicate, quarantine, and shrink local images in Markdown vaults.",
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
     )
     cli.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = cli.add_subparsers(dest="command", required=True)
@@ -77,7 +78,7 @@ def parser():
             description=help_text,
             epilog=SUBCOMMAND_EXAMPLES[name],
             formatter_class=argparse.RawDescriptionHelpFormatter,
-            allow_abbrev=name != "dedupe",
+            allow_abbrev=False,
         )
         cmd.add_argument("root", type=Path, help="Vault root folder containing Markdown notes and images")
         cmd.add_argument("--ignore", action="append", default=[], metavar="GLOB",
@@ -105,6 +106,7 @@ def parser():
         description="Restore one applied run using its original manifest.json after integrity checks.",
         epilog=SUBCOMMAND_EXAMPLES["rollback"],
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
     )
     undo.add_argument("manifest", type=Path, help="Path to .mdimg_backup/<run>/manifest.json or .mdimg_quarantine/<run>/manifest.json")
     return cli

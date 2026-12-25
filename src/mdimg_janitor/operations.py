@@ -191,6 +191,7 @@ def fix_links(audit, apply, *, hint: str | None = None):
 
 
 def compress(audit, apply, quality, width, *, hint: str | None = None):
+    require_parsed_canvases(audit, "compress")
     backend, encode = encoder()
     print(f"Encoder  {backend}  quality {quality}")
     with tempfile.TemporaryFile() if apply else nullcontext() as spool:

@@ -552,6 +552,17 @@ class DedupeTests(Vault):
 
 
 class CompressionTests(Vault):
+    def test_unparsed_canvas_blocks_compress(self):
+        self.put("shot.png", b"x" * (1024 * 1024 + 1))
+        note = self.put("note.md", "![](shot.png)")
+        self.put("broken.canvas", "{bad")
+        for args in ([], ["--apply"]):
+            self.assertIn("broken.canvas", self.cli("compress", self.root, *args, code=1))
+        self.assertTrue((self.root / "shot.png").exists())
+        self.assertEqual(note.read_bytes(), b"![](shot.png)")
+        self.assertFalse((self.root / ".mdimg_quarantine").exists())
+        self.assertFalse((self.root / ".mdimg.lock").exists())
+
     def test_compress_min_kb_and_bytes(self):
         size = 150 * 1024
         small = self.put("small.jpg", b"x" * (size - 1))
